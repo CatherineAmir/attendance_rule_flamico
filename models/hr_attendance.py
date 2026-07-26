@@ -1,5 +1,5 @@
 from odoo import fields, models, api, _
-
+from odoo.fields import Datetime
 from datetime import datetime, time, date
 from dateutil.relativedelta import relativedelta
 import pytz
@@ -37,6 +37,7 @@ class HrAttendance(models.Model):
 
     parent_department = fields.Many2one(related='department_id.parent_id', string='Parent Department', store=True)
     in_mode = fields.Selection(tracking=True)
+    early_leave_deduction = fields.Float(string='Early Leave Deduction',tracking=True)
     from odoo import fields
     #
     # @api.onchange('check_in', 'employee_id')
@@ -214,6 +215,7 @@ class HrAttendance(models.Model):
                         tz) if prev_day_attendance.date_from else False
                     leave_to_local = prev_day_attendance.date_to.astimezone(tz) if prev_day_attendance.date_to else False
                     if len(prev_day_attendance) > 0 and leave_from_local <= end and leave_to_local >= start:
+                        print("prev_day_attendance", prev_day_attendance)
                         rec.is_public_holiday = True
                     else:
                         rec.is_public_holiday = False
@@ -271,18 +273,11 @@ class HrAttendance(models.Model):
                              ('check_in', '<', end)], order='check_in asc')
                         # from 26 - to 25
                         if rec.check_in.date().day<26:
-
                             year_month_start = datetime(rec.check_in.year, rec.check_in.month-1, 26).date()
-                        # last_day = calendar.monthrange(rec.check_in.year, rec.check_in.month)[1]
-                            print("year_month_start", year_month_start)
                             year_month_end = datetime(rec.check_in.year, rec.check_in.month, 25).date()
-                            print("year_month_end", year_month_end)
                         else:
                             year_month_start = datetime(rec.check_in.year, rec.check_in.month, 26).date()
-                            # last_day = calendar.monthrange(rec.check_in.year, rec.check_in.month)[1]
-                            print("year_month_start", year_month_start)
                             year_month_end = datetime(rec.check_in.year, rec.check_in.month+1, 25).date()
-                            print("year_month_end", year_month_end)
 
                         last_day_absence_status = self.env['hr.attendance'].search_read(
                             [('employee_id', '=', rec.employee_id.id), ('id', '!=', rec.id),

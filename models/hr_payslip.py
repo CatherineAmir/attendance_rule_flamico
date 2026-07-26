@@ -12,27 +12,40 @@ class HrPayslip(models.Model):
 
 
     attendance_ids = fields.One2many('hr.attendance', 'slip_id')
+    # Lateness Deductions
     edit_lateness_manually = fields.Boolean(string='Edit Manually', default=False,tracking=True)
     deducted_lateness_days = fields.Float(string='Deducted Lateness Days',default=0,tracking=True,compute='_compute_lateness_days',store=True)
     deducted_lateness_hours = fields.Float(string='Deducted Lateness Hours',default=0,tracking=True,store=True)
     deducted_lateness_amount = fields.Float(string='Deducted Lateness Amount',default=0,tracking=True)
     actual_deducted_lateness_amount = fields.Float(string='Actual Deducted Lateness Amount',tracking=True)
+    ##############################
 
 
+    # Absence Deductions
+    absence = fields.Selection(related='contract_id.absence', string='Absence', store=True)
+    # Absence Day
     edit_manually = fields.Boolean(string='Edit Manually', default=False,tracking=True)
-    deducted_absence_days = fields.Float(string='Deducted Absence Days', default=0,tracking=True,compute='_compute_absence_days',store=True)
+    deducted_absence_days = fields.Float(string='Total Deducted Absence Days', default=0,tracking=True,compute='_compute_absence_days',store=True)
     deducted_absence_amount = fields.Float(string='Deducted Absence Amount', default=0,tracking=True,compute='_calculate_absence_deducted_amount',store=True)
-    actual_deducted_absence_amount = fields.Float(string='Actual Deducted Absence Amount', tracking=True)
+    # Absence Day and half
+    edit_manually_absence_actual = fields.Boolean(string='Edit Manually', default=False,tracking=True)
+    actual_deducted_absence_days = fields.Float(string='Actual Deducted Absence Days', default=0, tracking=True,compute='_compute_actual_absence_days',store=True)
+    edit_manually_absence_extra = fields.Boolean(string='Edit Manually', default=False,tracking=True)
+    extra_deducted_absence_days = fields.Float(string='Extra Deducted Absence Days', default=0, tracking=True,compute='_compute_actual_absence_days',store=True)
+    ###########################
 
+    # Public Holidays Bouns
     number_of_public_holidays = fields.Float(string='Number of Public Holidays', default=0, tracking=True,compute='_compute_public_holidays')
     total_bonus_public_holiday = fields.Float(string='Bonus Public Holiday', default=0, tracking=True,compute='_compute_public_holidays')
+    ##########################
 
 
-
-    # edit_early_manually
-    early_leave_hours = fields.Float(string='Early Leave Hours', default=0,tracking=True)
-    early_leave_amount = fields.Float(string='Early Leave Amount', default=0,tracking=True)
-    actual_early_leave_amount = fields.Float(string='Actual Early Leave Amount', default=0,tracking=True)
+    # Early Leave Deductions
+    edit_manually_early_leave = fields.Boolean(string='Edit Manually', default=False,tracking=True)
+    early_leave_hours = fields.Float(string='Early Leave Hours', default=0,tracking=True,store=True)
+    early_leave_amount = fields.Float(string='Early Leave Amount', default=0,tracking=True,store=True)
+    # actual_early_leave_amount = fields.Float(string='Actual Early Leave Amount', default=0,tracking=True,compute='_compute_actual_early_leave_amount',store=True)
+    #######################
 
     overtime_hours = fields.Float(string='Overtime Hours', default=0,compute='_compute_overtime_hours',tracking=True)
     lateness_policy = fields.Selection(related='contract_id.lateness_policy', string='Lateness Policy', store=True)
@@ -41,6 +54,8 @@ class HrPayslip(models.Model):
 
 
     parent_department = fields.Many2one(related='department_id.parent_id', string='Parent Department', store=True)
+
+    # Flexible Hours Rules
     flexible_hours_deducted_hours = fields.Float(string='Deducted Hours for Flexible Schedule',
                                                  compute='_compute_hours_flexible_hours', store=True,tracking=True)
     flexible_hours_overtime_hours = fields.Float(string='Overtime Hours for Flexible Schedule',
@@ -160,7 +175,14 @@ class HrPayslip(models.Model):
                 rec.weekly_reward = 0
 
 
-    @api.depends('attendance_ids','is_flexible_hours')
+    def update_last_record_check_out_early_leave(self,last_record_check_out_early_leave,early_leave_deducted):
+        if last_record_check_out_early_leave:
+            last_record_check_out_early_leave.sudo().write({
+                'early_leave_deduction':early_leave_deducted,
+            })
+
+
+    @api.depends('attendance_ids','is_flexible_hours','edit_manually_early_leave')
     def _compute_early_leave_hours(self):
         for rec in self:
             if rec.attendance_ids and rec.contract_id.apply_early_leaving and not rec.is_flexible_hours:
@@ -178,6 +200,11 @@ class HrPayslip(models.Model):
 
                 for g in days_attendance_grouped:
                     # print("days_attendance_grouped", g)
+                    last_check_out = g.get('check_out')
+
+                    # print("last_check_out", last_check_out)
+                    # print("last_check_out_record_attendance", last_check_out_record_attendance)
+
                     # print("worked_hours", g.get('worked_hours'))
                     check_in_local = g.get('check_in').replace(tzinfo=pytz.UTC).astimezone(user_tz) if g.get(
                         'check_in') else None
@@ -259,20 +286,26 @@ class HrPayslip(models.Model):
                         print("last_check_out_float", last_check_out_float)
                         number_of_hours_early_leave = (adjusted_hour_to - last_check_out_float)
                         minimum_number_of_hours_early_leave = min(number_of_hours_early_leave, rec.contract_id.resource_calendar_id.hours_per_day)
+                        last_check_out_record_attendance = self.env['hr.attendance'].search_fetch([
+                            ('id', 'in', rec.attendance_ids.ids),
+                            ('check_out', '=', last_check_out),
+                            ('in_mode', '!=', 'technical'),
+                        ], field_names=['id'], limit=1)
+                        self.update_last_record_check_out_early_leave(last_check_out_record_attendance, minimum_number_of_hours_early_leave)
                         print("minimum_number_of_hours_early_leave",minimum_number_of_hours_early_leave)
                         early_leave_deducted += minimum_number_of_hours_early_leave
                         print("early_leave_deducted",early_leave_deducted)
                         # print("grouped attendance", g)
                         # print("number_of_minutes_early", early_leave_deducted)
 
-
-                rec.early_leave_hours = early_leave_deducted
+                if not rec.edit_manually_early_leave:
+                    rec.early_leave_hours = early_leave_deducted
                 rec.early_leave_amount = rec.early_leave_hours * rec.contract_id.hourly_rate
-                rec.actual_early_leave_amount = rec.early_leave_amount
+                # rec.actual_early_leave_amount = rec.early_leave_amount
             else:
                 rec.early_leave_hours = 0
                 rec.early_leave_amount = 0
-                rec.actual_early_leave_amount = 0
+                # rec.actual_early_leave_amount = 0
 
     @api.depends('attendance_ids','is_flexible_hours')
     def _compute_overtime_hours(self):
@@ -298,106 +331,82 @@ class HrPayslip(models.Model):
                 rec.number_of_public_holidays = 0
                 rec.total_bonus_public_holiday = 0
 
-    # @api.depends('attendance_ids')
-    # def _compute_absence_days(self):
-    #     for rec in self:
-    #         attendance_absence_ids = rec.attendance_ids.filtered(lambda r: r.in_mode == 'technical')
-    #         print("attendance_absence_ids", len(attendance_absence_ids))
-    #         if rec.contract_id.absence == 'no':
-    #             rec.deducted_absence_days = 0
-    #         elif rec.contract_id.absence == 'day_day':
-    #             days_count = 0
-    #             for attendance_absence in attendance_absence_ids:
-    #                 if attendance_absence.is_leave:
-    #                     print("attendance_absence", attendance_absence.check_in)
-    #                     base_day = attendance_absence.check_in.date()
-    #                     prev_day = base_day - timedelta(days=1)
-    #                     next_day = base_day + timedelta(days=1)
-    #                     print("prev_day", prev_day)
-    #                     print("next_day", next_day)
-    #                     absence_day_before = rec.attendance_ids.filtered(lambda r: r.check_in.date() == prev_day and r.)
 
-    # def compute_attendance_time_off(self):
-    #     for r in self:
-    #         date_from = r.date_from
-    #         date_to = r.date_to
-    #
-    #         work_enteries = self.env['hr.work.entry'].search([("employee_id", "=", r.employee_id.id),
-    #                                                           ("date_start", '>=', fields.datetime.combine(date_from,
-    #                                                                                                        fields.datetime.min.time())),
-    #                                                           ("date_start", '<=', fields.datetime.combine(date_to,
-    #                                                                                                        fields.datetime.max.time()))])
-    #         print("work_enteries", work_enteries)
-    #         print("len(work_enteries)", len(work_enteries))
-    #         for attendance in r.attendance_ids:
-    #             check_in_date = attendance.check_in.date()
-    #             min_check_in_date = fields.datetime.combine(check_in_date, fields.datetime.min.time())
-    #             max_check_in_date = fields.datetime.combine(check_in_date, fields.datetime.max.time())
-    #             print("min_check_in_date", min_check_in_date)
-    #             print("max_check_in_date", min_check_in_date)
-    #             work_entry = work_enteries.filtered(
-    #                 lambda
-    #                     w: w.date_start >= min_check_in_date and w.date_start <= max_check_in_date and w.state not in [
-    #                     'cancelled', 'conflict']),
-    #             print("work_entry", work_entry)
-    #             if len(work_entry) == 1:
-    #                 print("if work_entry[0].work_entry_type_id", work_entry[0].work_entry_type_id)
-    #                 print("work_entry[0].work_entry_type_id", work_entry[0].work_entry_type_id.mapped("name"))
-    #                 print("work_entry[0].work_entry_type_id", work_entry[0].read())
-    #                 leaves = work_entry[0].work_entry_type_id.mapped("is_leave")
-    #                 print("leaves", leaves)
-    #                 # leaves_compensation = work_entry[0].work_entry_type_id.mapped("compensation")
-    #                 # print("leaves_compensation", leaves_compensation)
-    #                 # print("all(leaves_compensation)", all(leaves_compensation))
-    #                 # if all(leaves_compensation):
-    #                 #     attendance.is_compensation = True
-    #                 # else:
-    #                 #     attendance.is_compensation = False
-    #                 if all(leaves):
-    #
-    #                     attendance.is_leave = True
-    #                 else:
-    #                     attendance.is_leave = False
     def action_open_attendances(self):
         action=super().action_open_attendances()
 
         action['context']['group_by']=['employee_id']
 
         return action
-    @api.depends('attendance_ids','edit_manually','is_flexible_hours')
+    @api.depends('attendance_ids','edit_manually','is_flexible_hours','absence')
     def _compute_absence_days(self):
         for rec in self:
-            if rec.edit_manually:
-                continue
-            if rec.attendance_ids and not rec.is_flexible_hours:
-                attendance_absence_deducted_day_by_day = self.env['hr.attendance'].search_count(
-                    domain=[
-                        ('id','in',rec.attendance_ids.ids),
-                        ('in_mode','=','technical'),
-                        ('absence','=','day_day')
-                    ]
-                )
-                attendance_absence_deducted_day_by_day_half = self.env['hr.attendance'].search_count(
-                    domain=[
-                        ('id', 'in', rec.attendance_ids.ids),
-                        ('in_mode', '=', 'technical'),
-                        ('absence', '=', 'day_by_day_half')
-                    ]
-                )
-                total_deducted_days = attendance_absence_deducted_day_by_day + (attendance_absence_deducted_day_by_day_half * 1.5)
-                rec.deducted_absence_days = total_deducted_days
+            if rec.absence == 'day_day':
+                if rec.edit_manually:
+                    continue
+                if rec.attendance_ids and not rec.is_flexible_hours:
+                    attendance_absence_deducted_day_by_day = self.env['hr.attendance'].search_count(
+                        domain=[
+                            ('id','in',rec.attendance_ids.ids),
+                            ('in_mode','=','technical'),
+                            ('absence','=','day_day')
+                        ]
+                    )
+                    # attendance_absence_deducted_day_by_day_half = self.env['hr.attendance'].search_count(
+                    #     domain=[
+                    #         ('id', 'in', rec.attendance_ids.ids),
+                    #         ('in_mode', '=', 'technical'),
+                    #         ('absence', '=', 'day_by_day_half')
+                    #     ]
+                    # )
+                    # total_deducted_days = attendance_absence_deducted_day_by_day + (attendance_absence_deducted_day_by_day_half * 1.5)
+                    rec.deducted_absence_days = attendance_absence_deducted_day_by_day
+                else:
+                    rec.deducted_absence_days = 0
             else:
                 rec.deducted_absence_days = 0
+
+
+    @api.depends('attendance_ids','edit_manually_absence_actual','edit_manually_absence_actual','is_flexible_hours','absence')
+    def _compute_actual_absence_days(self):
+        for rec in self:
+            if rec.absence == 'day_by_day_half':
+                if rec.attendance_ids and not rec.is_flexible_hours:
+                    attendance_absence_deducted_day_by_day = self.env['hr.attendance'].search_count(
+                        domain=[
+                            ('id','in',rec.attendance_ids.ids),
+                            ('in_mode','=','technical'),
+                            ('absence','=','day_day')
+                        ]
+                    )
+                    attendance_absence_deducted_day_by_day_half = self.env['hr.attendance'].search_count(
+                        domain=[
+                            ('id', 'in', rec.attendance_ids.ids),
+                            ('in_mode', '=', 'technical'),
+                            ('absence', '=', 'day_by_day_half')
+                        ]
+                    )
+                    total_deducted_days = attendance_absence_deducted_day_by_day + attendance_absence_deducted_day_by_day_half
+                    extra_deducted_days = attendance_absence_deducted_day_by_day_half *0.5
+                    if not rec.edit_manually_absence_actual:
+                        rec.actual_deducted_absence_days = total_deducted_days
+
+                    if not rec.edit_manually_absence_extra:
+                        rec.extra_deducted_absence_days = extra_deducted_days
+                else:
+                    rec.actual_deducted_absence_days = 0
+                    rec.extra_deducted_absence_days = 0
+            else:
+                rec.actual_deducted_absence_days = 0
+                rec.extra_deducted_absence_days = 0
 
     @api.depends('deducted_absence_days','edit_manually')
     def _calculate_absence_deducted_amount(self):
         for rec in self:
             if rec.deducted_absence_days != 0:
                 rec.deducted_absence_amount = rec.deducted_absence_days * rec.contract_id.daily_rate
-                rec.actual_deducted_absence_amount = rec.deducted_absence_amount
             else:
                 rec.deducted_absence_amount = 0
-                rec.actual_deducted_absence_amount = 0
 
     @api.depends('attendance_ids','lateness_policy','is_flexible_hours')
     def _compute_lateness_days(self):

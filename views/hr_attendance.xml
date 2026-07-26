@@ -20,11 +20,13 @@
                     <field name="lateness_deducted"
                            invisible="first_attendance == False or lateness_policy != 'apply_lateness_rules'"/>
                     <field name="lateness_deducted_hours"
-                           invisible="first_attendance == False or lateness_policy != 'apply_lateness_hourly_quarter'"/>
+                           invisible="first_attendance == False or lateness_policy != 'apply_lateness_hourly_quarter'" widget="float_time"/>
+
                     <field name="is_leave" readonly="1"/>
                     <field name="is_public_holiday" readonly="1"/>
                     <!--                    <field name="is_time_off" readonly="1"/>-->
                     <field name="absence" readonly="1"/>
+                    <field name="early_leave_deduction" widget="float_time" readonly="1"/>
                 </xpath>
                 <xpath expr="//field[@name='employee_id']" position="after">
                     <field name="department_id"/>
@@ -47,6 +49,7 @@
                     <field name="slip_id"/>
                     <field name="lateness_deducted"/>
                     <field name="lateness_deducted_hours" widget="float_time"/>
+                    <field name="early_leave_deduction" widget="float_time" readonly="1"/>
                     <field name="is_leave"/>
                     <field name="is_public_holiday"/>
                     <!--                    <field name="is_time_off"/>-->

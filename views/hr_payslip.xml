@@ -49,10 +49,14 @@
                                 <!--                                <field name="actual_deducted_lateness_amount"/>-->
                             </group>
                             <group string="Absence Deductions">
-                                <field name="edit_manually" widget="boolean_toggle"/>
-                                <field name="deducted_absence_days" readonly="not edit_manually"/>
-                                <field name="deducted_absence_amount" readonly="1"/>
-                                <!--                                <field name="actual_deducted_absence_amount" readonly="1"/>-->
+                                <field name="absence" invisible="1"/>
+                                <field name="edit_manually" widget="boolean_toggle" invisible="absence != 'day_day'"/>
+                                <field name="deducted_absence_days" readonly="not edit_manually" invisible="absence != 'day_day'"/>
+                                <field name="deducted_absence_amount" readonly="1" invisible="absence != 'day_day'"/>
+                                <field name="edit_manually_absence_actual" widget="boolean_toggle" invisible="absence != 'day_by_day_half'"/>
+                                <field name="actual_deducted_absence_days" readonly="not edit_manually_absence_actual" invisible="absence != 'day_by_day_half'"/>
+                                <field name="edit_manually_absence_extra" widget="boolean_toggle" invisible="absence != 'day_by_day_half'"/>
+                                <field name="extra_deducted_absence_days" readonly="not edit_manually_absence_extra" invisible="absence != 'day_by_day_half'"/>
                             </group>
                         </group>
                         <group>
@@ -68,7 +72,13 @@
                         </group>
                         <group>
                             <group string="Early Leaving Deductions">
-                                <field name="early_leave_hours" readonly="1"/>
+                                <field name="edit_manually_early_leave" widget="boolean_toggle"/>
+                                <label for="early_leave_hours"/>
+                                <div class="o_row mw-20" name="early_leave_hours">
+                                    <field name="early_leave_hours" class="oe_inline o_hr_narrow_field"
+                                           nolabel="1" readonly="not edit_manually_early_leave" widget="float_time"/>
+                                    <div class="mb-3" name="wage_period_label">Hours:Minutes</div>
+                                </div>
                                 <field name="early_leave_amount" readonly="1"/>
                                 <!--                                <field name="actual_early_leave_amount"/>-->
                             </group>
@@ -108,6 +118,9 @@
                                            nolabel="1" readonly="1" widget="float_time"/>
                                     <div class="mb-3" name="wage_period_label">Hours : Minutes</div>
                                 </div>
+                            </group>
+                                     <group string="Worked Days">
+                                 <field name="total_attendance_days"/>
                             </group>
                         </group>
                     </page>
