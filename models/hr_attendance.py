@@ -679,6 +679,20 @@ class HrAttendance(models.Model):
                 # end cathy
 
                 if schedule_id.flexible_hours:
+                    # check if there are time off for this employee
+
+                    time_off = self.env['hr.leave'].search_fetch([
+                        ('employee_id', '=', emp.id),
+                        ('state', '=', 'validate'),
+                        ('request_date_from', '<=', day.date()),
+                        ('request_date_to', '>=', day.date()),
+                        ('request_unit_half','=',False),
+                        ('request_unit_hours','=',False),
+                    ],field_names=['id'])
+                    if time_off:
+                        print("time_off", time_off.mapped("name"))
+                        continue
+
                     start_hour = 23.9
                     end_hour = 23.91
                 else:
