@@ -24,6 +24,7 @@
         <field name="arch" type="xml">
           <search string="Search Attendance Logs">
             <field name="attendance_date" string="Attendance Date"/>
+              <field name="employee_attendance_id" string="Employee Code"/>
             <field name="employee_id" string="Employee"/>
             <field name="machine_id" string="Machine"/>
             <filter name="error_exist" string="Error Exists" domain="[('error_exist','=',True)]"/>

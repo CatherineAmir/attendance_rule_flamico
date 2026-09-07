@@ -1,3 +1,4 @@
+
 from odoo import fields, models, api, _
 from odoo.fields import Datetime
 from datetime import datetime, time, date
@@ -38,6 +39,7 @@ class HrAttendance(models.Model):
     parent_department = fields.Many2one(related='department_id.parent_id', string='Parent Department', store=True)
     in_mode = fields.Selection(tracking=True)
     early_leave_deduction = fields.Float(string='Early Leave Deduction',tracking=True)
+    employee_attendance_id=fields.Char(string="Employee Code",related='employee_id.attendance_machine_id',store=True)
     from odoo import fields
     #
     # @api.onchange('check_in', 'employee_id')

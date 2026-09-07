@@ -15,6 +15,7 @@
                     <button type="object" string="calc" name="calculate_test_button"/>
                 </xpath>
                 <xpath expr="//field[@name='check_out']" position="after">
+                    <field name="employee_attendance_id" string="Employee Code"/>
                     <field name="slip_id"/>
                     <field name="first_attendance"/>
                     <field name="lateness_deducted"
@@ -44,6 +45,9 @@
             <field name="inherit_id" ref="hr_attendance.view_attendance_tree"/>
             <field name="priority" eval="8"/>
             <field name="arch" type="xml">
+                <xpath expr="//field[@name='employee_id']" position="after">
+                    <field name="employee_attendance_id" string="Employee Code"/>
+                </xpath>
                 <xpath expr="//field[@name='check_out']" position="after">
                     <field name="first_attendance"/>
                     <field name="slip_id"/>
@@ -71,6 +75,9 @@
                     <field name="lateness_deducted"/>
                     <filter string="lateness deducted" name="lateness_deducted"
                             context="{'group_by': 'lateness_deducted'}"/>
+                </xpath>
+                <xpath expr="//field[@name='employee_id']" position="before">
+                    <field name="employee_attendance_id" string="Employee Code"/>
                 </xpath>
             </field>
         </record>
