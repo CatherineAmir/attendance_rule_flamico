@@ -12,6 +12,7 @@ class HrPayslip(models.Model):
 
 
     attendance_ids = fields.One2many('hr.attendance', 'slip_id')
+    attendance_machine_id = fields.Char(string="Attendance Machine ID", related='employee_id.attendance_machine_id')
     # Lateness Deductions
     edit_lateness_manually = fields.Boolean(string='Edit Manually', default=False,tracking=True)
     deducted_lateness_days = fields.Float(string='Deducted Lateness Days',default=0,tracking=True,compute='_compute_lateness_days',store=True)

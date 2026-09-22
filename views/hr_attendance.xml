@@ -38,6 +38,23 @@
 <!--                </xpath>-->
             </field>
         </record>
+           <record id="hr_attendance_tree_managment_inherit" model="ir.ui.view">
+            <field name="name">hr_attendance.tree.inherit</field>
+            <field name="model">hr.attendance</field>
+            <field name="inherit_id" ref="hr_attendance.view_attendance_tree_management"/>
+            <field name="priority" eval="8"/>
+            <field name="arch" type="xml">
+                <xpath expr="//field[@name='employee_id']" position="after">
+                    <field name="employee_attendance_id" string="Employee Code"/>
+                </xpath>
+
+
+                <xpath expr="//field[@name='employee_id']" position="after">
+                    <field name="department_id"/>
+                    <field name="parent_department"/>
+                </xpath>
+            </field>
+        </record>
 
         <record id="hr_attendance_tree_inherit" model="ir.ui.view">
             <field name="name">hr_attendance.tree.inherit</field>

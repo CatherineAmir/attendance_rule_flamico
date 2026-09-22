@@ -8,8 +8,20 @@
             <field name="priority" eval="8"/>
             <field name="arch" type="xml">
                 <xpath expr="//field[@name='employee_id']" position="after">
+                    <field name="attendance_machine_id" string="Employee Code"/>
                     <field name="department_id"/>
                     <field name="parent_department"/>
+                </xpath>
+            </field>
+        </record>
+
+        <record id="hr_paylsip_search_inherit" model="ir.ui.view">
+            <field name="name">hr_payslip.search</field>
+            <field name="model">hr.payslip</field>
+            <field name="inherit_id" ref="hr_payroll.view_hr_payslip_filter"/>
+            <field name="arch" type="xml">
+                <xpath expr="//field[@name='employee_id'][2]" position="replace">
+
                 </xpath>
             </field>
         </record>
@@ -20,6 +32,9 @@
             <field name="inherit_id" ref="hr_payroll.view_hr_payslip_form"/>
             <field name="priority" eval="8"/>
             <field name="arch" type="xml">
+                <xpath expr="//field[@name='contract_id']" position="after">
+                    <field name="attendance_machine_id" string="Employee Code"/>
+                </xpath>
                 <xpath expr="//field[@name='struct_id']" position="after">
                     <field name="is_flexible_hours" invisible="1"/>
                 </xpath>
