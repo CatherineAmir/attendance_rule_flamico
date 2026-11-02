@@ -28,7 +28,7 @@
             <xpath expr="//notebook/page[@name='other']" position="after">
                 <page string="Rules" name="rules" invisible="not work_with_attendance">
                     <group>
-                        <field name="take_overtime" widget="boolean_toggle"/>
+<!--                        <field name="take_overtime" widget="boolean_toggle"/>-->
 <!--                        <field name="apply_lateness" widget="boolean_toggle"/>-->
                         <field name="apply_early_leaving" widget="boolean_toggle"/>
                         <field name="lateness_policy" widget="radio"/>

@@ -77,6 +77,12 @@ class HrAttendance(models.Model):
     #                         }
     #                     }
 
+    def _update_overtime(self, employee_attendance_dates=None):
+        """ Disabled: overtime is managed by hr.overtime (this module), not by
+        Odoo's hr.attendance.overtime. Also avoids the core duplicate-key error on
+        DST days (e.g. Africa/Cairo, last Thursday of October). """
+        return
+
     def write(self, vals):
         validated_work_entries = self.env['hr.work.entry'].sudo().search([('attendance_id', 'in', self.ids), ('state', '=', 'validated')])
         if validated_work_entries:

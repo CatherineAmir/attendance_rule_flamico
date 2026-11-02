@@ -255,8 +255,6 @@ class AttendanceMachineIntegration(http.Controller):
                                 #     "check_out": attendance_utc_dt
                                 # })
                                 _logger.warning("unlink check in %s", attendance_utc_dt)
-
-
                         else:
                             _logger.info("all_employee_attendance %s", all_employee_attendance)
 
