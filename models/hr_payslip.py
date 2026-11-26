@@ -451,6 +451,7 @@ class HrPayslip(models.Model):
                     if hours_worked:
                         lateness_days = (total_lateness_hours / hours_worked) if hours_worked else 0
                     else:
+                        lateness_days=0
                         _logger.info('No hours_worked for payslip %s', rec.id  )
                     # Round to nearest quarter day
                     lateness_days_rounded = lateness_days
