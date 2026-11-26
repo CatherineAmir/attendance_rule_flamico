@@ -6,3 +6,4 @@ from . import hr_payslip
 from . import attendance_log
 from . import hr_employee
 from . import time_off
+from . import hr_leave_type
