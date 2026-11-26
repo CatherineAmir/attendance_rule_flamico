@@ -7,6 +7,8 @@ from collections import defaultdict
 from datetime import datetime, time, timedelta
 from odoo.osv import expression
 import pytz
+import logging
+_logger = logging.getLogger(__name__)
 class HrPayslip(models.Model):
     _inherit = 'hr.payslip'
 
@@ -169,7 +171,11 @@ class HrPayslip(models.Model):
                     number_of_worked_days = len(set(rec.contract_id.resource_calendar_id.attendance_ids.filtered(
                         lambda r: not r.work_entry_type_id.is_leave).mapped('dayofweek')))
                     rec.total_attendance_days=len(attendance_days)
-                    daily_reward = week_reward_value / number_of_worked_days
+                    if number_of_worked_days:
+                        daily_reward = week_reward_value / number_of_worked_days
+                    else:
+                        _logger.info("number_of_worked_days is zero %s", rec.id)
+                        daily_reward = 0
                     total_reward = daily_reward * len(attendance_days)
                     rec.weekly_reward = total_reward
             else:
@@ -442,7 +448,10 @@ class HrPayslip(models.Model):
                     # print("total_lateness_hours:", total_lateness_hours)
                     hours_worked = rec.contract_id.resource_calendar_id.hours_per_day
                     # print("hours_worked:", hours_worked)
-                    lateness_days = total_lateness_hours / hours_worked
+                    if hours_worked:
+                        lateness_days = (total_lateness_hours / hours_worked) if hours_worked else 0
+                    else:
+                        _logger.info('No hours_worked for payslip %s', rec.id  )
                     # Round to nearest quarter day
                     lateness_days_rounded = lateness_days
                     # print("lateness_days_rounded:", lateness_days_rounded)

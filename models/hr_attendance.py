@@ -77,11 +77,11 @@ class HrAttendance(models.Model):
     #                         }
     #                     }
 
-    def _update_overtime(self, employee_attendance_dates=None):
-        """ Disabled: overtime is managed by hr.overtime (this module), not by
-        Odoo's hr.attendance.overtime. Also avoids the core duplicate-key error on
-        DST days (e.g. Africa/Cairo, last Thursday of October). """
-        return
+    # def _update_overtime(self, employee_attendance_dates=None):
+    #     """ Disabled: overtime is managed by hr.overtime (this module), not by
+    #     Odoo's hr.attendance.overtime. Also avoids the core duplicate-key error on
+    #     DST days (e.g. Africa/Cairo, last Thursday of October). """
+    #     return
 
     def write(self, vals):
         validated_work_entries = self.env['hr.work.entry'].sudo().search([('attendance_id', 'in', self.ids), ('state', '=', 'validated')])
@@ -737,7 +737,7 @@ class HrAttendance(models.Model):
                 # print("localized_dt", localized_dt)
                 attendance_utc_dt = datetime.strptime(local_day_start.astimezone(utc).strftime('%Y-%m-%d %H:%M:%S'),
                                                       '%Y-%m-%d %H:%M:%S')
-                # print("attendance_utc_dt", attendance_utc_dt)
+                print("attendance_utc_dt", attendance_utc_dt)
                 _logger.info("attaendance_technical to be created %s", attendance_utc_dt)
                 technical_attendances_vals.append({
                     'check_in': attendance_utc_dt.strftime('%Y-%m-%d %H:%M:%S'),
@@ -748,7 +748,7 @@ class HrAttendance(models.Model):
                 })
 
             technical_attendances = self.env['hr.attendance'].create(technical_attendances_vals)
-            # print("technical_attendances", technical_attendances.mapped("check_in"))
+            print("technical_attendances", technical_attendances.mapped("check_in"))
             self.detect_is_timeoff(technical_attendances)
             # self._is_time_off_approved(technical_attendances)
             self.detect_absence_state(technical_attendances)
