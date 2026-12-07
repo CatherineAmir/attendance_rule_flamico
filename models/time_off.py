@@ -8,6 +8,7 @@ from pytz import timezone, utc
 class TimeOff(models.Model):
     """ This model represents time.off."""
     _inherit = 'hr.leave'
+    attendance_required=fields.Boolean(default=True,string='Attendance Required',tracking=True)
 
     def _get_durations(self, check_leave_type=True, resource_calendar=None):
         """ Off days handling (when the leave type is NOT "Include Weekend"):

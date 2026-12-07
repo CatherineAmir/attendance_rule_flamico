@@ -40,7 +40,7 @@ class HrAttendance(models.Model):
     in_mode = fields.Selection(tracking=True)
     early_leave_deduction = fields.Float(string='Early Leave Deduction',tracking=True)
     employee_attendance_id=fields.Char(string="Employee Code",related='employee_id.attendance_machine_id',store=True)
-    from odoo import fields
+
     #
     # @api.onchange('check_in', 'employee_id')
     # def _dates_from_log(self):
@@ -112,42 +112,17 @@ class HrAttendance(models.Model):
                 calendar = rec._get_employee_calendar()
                 resource = rec.employee_id.resource_id
                 tz = timezone(resource.tz) if not calendar else timezone(calendar.tz)
+                # hours are counted from 00:00 of the shift day, so a night-shift check-in
+                # at 00:30 after a 20:00 start gives 24.5 (4.5h late) instead of 0.5
+                shift_day = rec._get_shift_day(schedule_id, rec.check_in)
                 """
-                check approve lateness timeOff Custom hours 
+                check approve lateness timeOff Custom hours
                 """
-                check_in_local = rec.check_in.astimezone(tz)
-                approved_late_arrival_hours = 0
-                time_offs = self.env['hr.leave'].search([
-                    ('employee_id', '=', rec.employee_id.id),
-                    ('state', '=', 'validate'),
-                    '|',
-                    ('request_unit_hours', '=', True),  # Custom hours time off
-                    ('request_unit_half', '=', True),  # half day time off
-                    ('request_date_from', '=', check_in_local.date()),
-                ])
-                for time_off in time_offs:
-                    # Check if time off is on the same day and covers beginning of day
-                    if time_off.request_unit_hours:
-                        if time_off.request_date_from == check_in_local.date():
-                            time_off_start_float = float(time_off.request_hour_from)
-                            time_off_end_float = float(time_off.request_hour_to)
-                            # If time off starts at or before working hours
-                            if time_off_start_float <= work_from and ( time_off.number_of_days !=0 or time_off.number_of_hours !=0):
-                                approved_late_arrival_hours += (time_off_end_float - work_from)
-                    elif time_off.request_unit_half:
-                        if time_off.request_date_from == check_in_local.date():
-                            date_from_tz = time_off.date_from.astimezone(tz)
-                            date_to_tz = time_off.date_to.astimezone(tz)
-
-                            time_off_start_float = ((date_from_tz.hour * 60) + date_from_tz.minute) / 60
-                            time_off_end_float = ((date_to_tz.hour * 60) + date_to_tz.minute) / 60
-                            if round(time_off_start_float, 1) <= work_from:
-                                # Calculate approved late arrival hours
-                                approved_late_arrival_hours += (round(time_off_end_float, 1) - work_from)
-                # print("approved_late_arrival_hours",approved_late_arrival_hours)
+                approved_late_arrival_hours = rec._get_approved_late_arrival_hours(
+                    shift_day, work_from, tz, require_duration=True)
                 working_hour_from = work_from + approved_late_arrival_hours
-                # print("work_from",work_from)
-                check_in_float = check_in_local.hour + (check_in_local.minute / 60)
+                # minute precision, seconds ignored (as before)
+                check_in_float = (round(rec._hours_since_shift_day(rec.check_in, shift_day, tz) * 3600) // 60) / 60.0
                 lateness_hours = check_in_float - working_hour_from
                 # print("lateness_hours", lateness_hours)
                 # print("check_in_float", check_in_float)
@@ -230,6 +205,89 @@ class HrAttendance(models.Model):
                 else:
                     rec.is_public_holiday = False
 
+    # ------------------------------------------------------------------
+    # Shift-day helpers
+    # A "shift day" is the working day an attendance belongs to. For day
+    # shifts it is the local calendar day (00:00 -> 24:00). For night shifts
+    # (is_day_shift_intersected, e.g. 20:00 -> 08:00) it is a 24h window
+    # starting at the cutoff hour (midway between the morning shift end and
+    # the evening shift start), so a check-in at 00:30 belongs to the
+    # previous day's shift.
+    # ------------------------------------------------------------------
+    def _get_attendance_tz(self, calendar):
+        return pytz.timezone(calendar.tz or self.env.user.tz or 'UTC')
+
+    def _get_night_shift_cutoff(self, calendar):
+        """Local hour separating two consecutive night shifts (e.g. 20->08 gives 14.0)."""
+        hours_from = calendar.attendance_ids.mapped('hour_from')
+        hours_to = calendar.attendance_ids.mapped('hour_to')
+        if not hours_from or not hours_to:
+            return 12.0
+        return (min(hours_to) + max(hours_from)) / 2.0
+
+    def _is_night_shift(self, calendar):
+        return bool(calendar) and calendar.is_day_shift_intersected and not calendar.flexible_hours
+
+    def _get_shift_window_utc(self, calendar, day):
+        """Return (start, end) naive UTC datetimes of the shift window of `day`; end is exclusive."""
+        tz = self._get_attendance_tz(calendar)
+        offset = timedelta(hours=self._get_night_shift_cutoff(calendar)) if self._is_night_shift(calendar) else timedelta(0)
+        start_local = tz.localize(datetime.combine(day, time.min) + offset)
+        end_local = tz.localize(datetime.combine(day + timedelta(days=1), time.min) + offset)
+        return (start_local.astimezone(utc).replace(tzinfo=None),
+                end_local.astimezone(utc).replace(tzinfo=None))
+
+    def _get_shift_day(self, calendar, check_in):
+        """Return the shift day (date) a naive-UTC check_in belongs to."""
+        tz = self._get_attendance_tz(calendar)
+        local = utc.localize(check_in).astimezone(tz)
+        shift_day = local.date()
+        if self._is_night_shift(calendar) and local.hour + local.minute / 60.0 < self._get_night_shift_cutoff(calendar):
+            shift_day -= timedelta(days=1)
+        return shift_day
+
+    def _get_night_shift_end_utc(self, calendar, day):
+        """Naive UTC datetime at which the night shift that started on `day` ends (e.g. day+1 08:00 local)."""
+        tz = self._get_attendance_tz(calendar)
+        shift_end_hour = min(calendar.attendance_ids.mapped('hour_to') or [0])
+        end_local = tz.localize(datetime.combine(day + timedelta(days=1), time.min) + timedelta(hours=shift_end_hour))
+        return end_local.astimezone(utc).replace(tzinfo=None)
+
+    def _hours_since_shift_day(self, dt_utc, shift_day, tz):
+        """Local wall-clock hours of a naive-UTC datetime counted from 00:00 of shift_day
+        (e.g. 00:30 the day after shift_day -> 24.5)."""
+        local = utc.localize(dt_utc).astimezone(tz).replace(tzinfo=None)
+        return (local - datetime.combine(shift_day, time.min)).total_seconds() / 3600.0
+
+    def _get_approved_late_arrival_hours(self, shift_day, work_from, tz, require_duration=False):
+        """Hours of validated custom-hours / half-day time off covering the shift start on shift_day."""
+        self.ensure_one()
+        approved_late_arrival_hours = 0
+        time_offs = self.env['hr.leave'].search([
+            ('employee_id', '=', self.employee_id.id),
+            ('state', '=', 'validate'),
+            '|',
+            ('request_unit_hours', '=', True),  # Custom hours time off
+            ('request_unit_half', '=', True),  # half day time off
+            ('request_date_from', '=', shift_day),
+        ])
+        for time_off in time_offs:
+            if time_off.request_unit_hours:
+                time_off_start_float = float(time_off.request_hour_from)
+                time_off_end_float = float(time_off.request_hour_to)
+                if time_off_end_float < time_off_start_float:  # crosses midnight (night shift)
+                    time_off_end_float += 24
+                # If time off starts at or before working hours
+                if time_off_start_float <= work_from and (
+                        not require_duration or time_off.number_of_days != 0 or time_off.number_of_hours != 0):
+                    approved_late_arrival_hours += (time_off_end_float - work_from)
+            elif time_off.request_unit_half:
+                time_off_start_float = self._hours_since_shift_day(time_off.date_from, shift_day, tz)
+                time_off_end_float = self._hours_since_shift_day(time_off.date_to, shift_day, tz)
+                if round(time_off_start_float, 1) <= work_from:
+                    approved_late_arrival_hours += (round(time_off_end_float, 1) - work_from)
+        return approved_late_arrival_hours
+
     def detect_absence_state(self, technical_attendances=None):
         if not technical_attendances:
             technical_attendances = self
@@ -242,18 +300,17 @@ class HrAttendance(models.Model):
                     if rec.is_leave:
                         rec.absence = 'no'
                     else:
-                        base_day = rec.check_in.date()
+                        calendar = rec.employee_id.contract_id.resource_calendar_id
+                        base_day = self._get_shift_day(calendar, rec.check_in)
                         prev_day = base_day - relativedelta(days=1)
-                        start = datetime.combine(prev_day, time.min)
-                        end = start + relativedelta(days=1)
+                        start, end = self._get_shift_window_utc(calendar, prev_day)
                         prev_day_attendance = self.env['hr.attendance'].search(
                             [('employee_id', '=', rec.employee_id.id), ('id', '!=', rec.id), ('check_in', '>=', start),
                              ('check_in', '<', end)], order='check_in asc')
                         if len(prev_day_attendance) > 0:
                             if prev_day_attendance[0].in_mode == 'technical' and prev_day_attendance[0].is_leave:
                                 prev_day_two = prev_day - relativedelta(days=1)
-                                start_two = datetime.combine(prev_day_two, time.min)
-                                end_two = start_two + relativedelta(days=1)
+                                start_two, end_two = self._get_shift_window_utc(calendar, prev_day_two)
                                 prev_day_two_attendance = self.env['hr.attendance'].search_read(
                                     [('employee_id', '=', rec.employee_id.id), ('id', '!=', rec.id),
                                      ('check_in', '>=', start_two),
@@ -272,20 +329,20 @@ class HrAttendance(models.Model):
                     if rec.is_leave:
                         rec.absence = 'no'
                     else:
-                        base_day = rec.check_in.date()
+                        calendar = rec.employee_id.contract_id.resource_calendar_id
+                        base_day = self._get_shift_day(calendar, rec.check_in)
                         prev_day = base_day - relativedelta(days=1)
-                        start = datetime.combine(prev_day, time.min)
-                        end = start + relativedelta(days=1)
+                        start, end = self._get_shift_window_utc(calendar, prev_day)
                         prev_day_attendance = self.env['hr.attendance'].search(
                             [('employee_id', '=', rec.employee_id.id), ('id', '!=', rec.id), ('check_in', '>=', start),
                              ('check_in', '<', end)], order='check_in asc')
-                        # from 26 - to 25
-                        if rec.check_in.date().day<26:
-                            year_month_start = datetime(rec.check_in.year, rec.check_in.month-1, 26).date()
-                            year_month_end = datetime(rec.check_in.year, rec.check_in.month, 25).date()
+                        # from 26 - to 25 (relativedelta handles January / December rollover)
+                        if base_day.day < 26:
+                            year_month_start = base_day.replace(day=26) - relativedelta(months=1)
+                            year_month_end = base_day.replace(day=25)
                         else:
-                            year_month_start = datetime(rec.check_in.year, rec.check_in.month, 26).date()
-                            year_month_end = datetime(rec.check_in.year, rec.check_in.month+1, 25).date()
+                            year_month_start = base_day.replace(day=26)
+                            year_month_end = base_day.replace(day=25) + relativedelta(months=1)
 
                         last_day_absence_status = self.env['hr.attendance'].search_read(
                             [('employee_id', '=', rec.employee_id.id), ('id', '!=', rec.id),
@@ -301,8 +358,7 @@ class HrAttendance(models.Model):
                         if len(prev_day_attendance) > 0:
                             if prev_day_attendance[0].in_mode == 'technical' and prev_day_attendance[0].is_leave:
                                 prev_day_two = prev_day - relativedelta(days=1)
-                                start_two = datetime.combine(prev_day_two, time.min)
-                                end_two = start_two + relativedelta(days=1)
+                                start_two, end_two = self._get_shift_window_utc(calendar, prev_day_two)
                                 prev_day_two_attendance = self.env['hr.attendance'].search_read(
                                     [('employee_id', '=', rec.employee_id.id), ('id', '!=', rec.id),
                                      ('check_in', '>=', start_two),
@@ -423,53 +479,27 @@ class HrAttendance(models.Model):
                     """
                                     check approve lateness timeOff Custom hours 
                                     """
-                    check_in_local = rec.check_in.astimezone(tz)
-                    approved_late_arrival_hours = 0
-                    time_offs = self.env['hr.leave'].search([
-                        ('employee_id', '=', rec.employee_id.id),
-                        ('state', '=', 'validate'),
-                        '|',
-                        ('request_unit_hours', '=', True),  # Custom hours time off
-                        ('request_unit_half', '=', True),  # half day time off
-                        ('request_date_from', '=', check_in_local.date()),
-                    ])
-                    for time_off in time_offs:
-                        # Check if time off is on the same day and covers beginning of day
-                        if time_off.request_unit_hours:
-                            if time_off.request_date_from == check_in_local.date():
-                                time_off_start_float = float(time_off.request_hour_from)
-                                time_off_end_float = float(time_off.request_hour_to)
-                                # If time off starts at or before working hours
-                                if time_off_start_float <= work_from:
-                                    approved_late_arrival_hours += (time_off_end_float - work_from)
-                        elif time_off.request_unit_half:
-                            if time_off.request_date_from == check_in_local.date():
-                                date_from_tz = time_off.date_from.astimezone(tz)
-                                date_to_tz = time_off.date_to.astimezone(tz)
-
-                                time_off_start_float = ((date_from_tz.hour * 60) + date_from_tz.minute) / 60
-                                time_off_end_float = ((date_to_tz.hour * 60) + date_to_tz.minute) / 60
-                                if round(time_off_start_float, 1) <= work_from:
-                                    # Calculate approved late arrival hours
-                                    approved_late_arrival_hours += (round(time_off_end_float, 1) - work_from)
+                    # all times are hours counted from 00:00 of the shift day, so night-shift
+                    # thresholds past midnight (e.g. 20 + 5 = 25 -> 01:00 next day) don't wrap
+                    shift_day = rec._get_shift_day(schedule_id, rec.check_in)
+                    approved_late_arrival_hours = rec._get_approved_late_arrival_hours(shift_day, work_from, tz)
 
                     working_hours = work_from + approved_late_arrival_hours
 
                     tolerance_quarter_hourly_lateness = schedule_id.lateness_deducted_hourly_quarter
                     tolerance_half_hourly_lateness = schedule_id.lateness_deducted_hourly_half
-                    check_in_date = rec.check_in.date()
-                    custom_time_quarter_day = rec.add_float_hours_to_time(working_hours,
-                                                                          tolerance_quarter_hourly_lateness)
-                    custom_time_half_day = rec.add_float_hours_to_time(working_hours, tolerance_half_hourly_lateness)
-                    max_check_in_quarter = datetime.combine(check_in_date, custom_time_quarter_day)
-                    max_check_in_tz_quarter = tz.localize(max_check_in_quarter)
-                    max_check_in_half = datetime.combine(check_in_date, custom_time_half_day)
-                    max_check_in_tz_half = tz.localize(max_check_in_half)
-                    check_in_tz = rec.check_in.astimezone(tz)
-                    if check_in_tz > max_check_in_tz_half:
+
+                    def _to_minute(hours):
+                        # truncate to whole minutes, like add_float_hours_to_time
+                        return (int(hours) * 60 + int((hours - int(hours)) * 60)) / 60.0
+
+                    max_check_in_quarter = _to_minute(working_hours + tolerance_quarter_hourly_lateness)
+                    max_check_in_half = _to_minute(working_hours + tolerance_half_hourly_lateness)
+                    check_in_hours = rec._hours_since_shift_day(rec.check_in, shift_day, tz)
+                    if check_in_hours > max_check_in_half:
                         rec.lateness_deducted = 'half_day'
                         continue
-                    elif check_in_tz > max_check_in_tz_quarter:
+                    elif check_in_hours > max_check_in_quarter:
                         rec.lateness_deducted = 'quarter_day'
                         continue
                     else:
@@ -549,18 +579,7 @@ class HrAttendance(models.Model):
         """
         Objective is to create technical attendances on absence days to have negative overtime created for that day
         """
-        # number_of_days = 20
-        # yesterday = datetime.today().replace(hour=0, minute=0, second=0) - relativedelta(days=1)
 
-        # start = tz.localize(datetime.combine(check_in_local.date(), time.min))
-        # end = tz.localize(datetime.combine(check_in_local.date(), time.max))
-        # print("rec.employee_id.contract_id.resource_calendar_id.id",rec.employee_id.contract_id.resource_calendar_id.id)
-        # prev_day_attendance = self.env['resource.calendar.leaves'].search(
-        #     [('date_from', '<=', end),
-        #      ('date_to', '>=', start),
-        #      ('resource_id', '=', False),
-        #      ('calendar_id', '=', rec.employee_id.contract_id.resource_calendar_id.id),
-        #      ])
 
         companies = self.env['res.company'].search([('absence_management', '=', True)])
         if not companies:
@@ -577,19 +596,14 @@ class HrAttendance(models.Model):
         for d in range(0, number_of_days + 1):
             technical_attendances_vals = []
             day = end_date.replace(hour=0, minute=0, second=0) - relativedelta(days=number_of_days - d)
-            print("day", day)
+
             today = datetime.today()
-            # print("today", today)
+
             if today.date() == day.date():
-                # print("im breaking")
+
                 break
 
-            # CHANGED: only check overtime for the target employee
-            # checked_in_employees = self.env['hr.attendance.overtime'].search([
-            #     ('date', '=', day),
-            #     ('adjustment', '=', False),
-            #     ('employee_id', '=', TARGET_EMP_ID),  # NEW
-            # ]).employee_id
+
             tz_name = self.env.user.tz or 'UTC'
             local_tz = timezone(tz_name)
 
@@ -601,14 +615,10 @@ class HrAttendance(models.Model):
                 fields.datetime.combine(day.date(), fields.datetime.max.time())
             )
 
-            # Convert to UTC naive datetimes (Odoo stores in UTC)
+
             day_utc_start = day_local_start.astimezone(utc).replace(tzinfo=None)
             day_utc_end = day_local_end.astimezone(utc).replace(tzinfo=None)
-            # pub_days = public.search(
-            #         #public date_from               date
-            #     [("date_from", "<=", fields.datetime.combine(day.date(), fields.datetime.max.time())),
-            #      ("date_to", ">=", fields.datetime.combine(day.date(), fields.datetime.min.time())),
-            #      ("resource_id", "=", False)])
+
             pub_days = public.search([
                 ("date_from", "<=", day_utc_end),
                 ("date_to", ">=", day_utc_start),
@@ -626,40 +636,37 @@ class HrAttendance(models.Model):
             # ).employee_id
             # _logger.info("min_check_in %s", fields.datetime.combine(day.date(), fields.datetime.min.time()))
             # _logger.info("max_check_out %s", fields.datetime.combine(day.date(), fields.datetime.max.time()))
-            user_tz = pytz.timezone(self.env.user.tz or 'UTC')
-
-            start_local = user_tz.localize(
-                datetime.combine(day.date(), time.min)
-            )
-            end_local = user_tz.localize(
-                datetime.combine(day.date(), time.max)
-            )
-
-            start_utc = start_local.astimezone(pytz.UTC).replace(tzinfo=None)
-            end_utc = end_local.astimezone(pytz.UTC).replace(tzinfo=None)
-            checked_in_employees = self.env['hr.attendance'].search([
-                ('check_in', '>=', start_utc),
-                ('check_in', '<=', end_utc),
-                ('department_id', 'in', department_ids.ids),
-            ]).employee_id
-
-
-            _logger.info("type(start_utc) %s", type(start_utc))
-            _logger.info("type(end_utc) %s", type(end_utc))
-
-
-            _logger.info("min_check_in utc %s", start_utc)
-            _logger.info("max_check_out utc %s", end_utc)
-
-            _logger.info("checked_in_employees %s", checked_in_employees)
-
-            # CHANGED: only consider the target employee, and only if absent
-            absent_employees = self.env['hr.employee'].search([
-                # ('id', '=', TARGET_EMP_ID),  # NEW
-                ('id', 'not in', checked_in_employees.ids),
+            # Each schedule has its own shift window: local day for day shifts,
+            # overnight window (e.g. 14:00 -> 14:00 next day) for night shifts, so a
+            # night-shift employee checking in after midnight is counted on the right day.
+            candidate_employees = self.env['hr.employee'].search([
                 ('company_id', 'in', companies.ids),
                 ('department_id', 'in', department_ids.ids),
             ])
+            now_utc = fields.Datetime.now()
+            checked_in_ids = set()
+            not_finished_ids = set()
+            for calendar, cal_employees in candidate_employees.grouped(
+                    lambda e: e.contract_id.resource_calendar_id).items():
+                # night shift not over yet (e.g. run at 02:00 for yesterday's 20:00->08:00 shift): skip,
+                # the next run will cover this day
+                if self._is_night_shift(calendar) and self._get_night_shift_end_utc(calendar, day.date()) > now_utc:
+                    not_finished_ids.update(cal_employees.ids)
+                    continue
+                start_utc, end_utc = self._get_shift_window_utc(calendar, day.date())
+                _logger.info("calendar %s shift window utc %s -> %s", calendar.name, start_utc, end_utc)
+                checked_in_ids.update(self.env['hr.attendance'].search([
+                    ('employee_id', 'in', cal_employees.ids),
+                    ('check_in', '>=', start_utc),
+                    ('check_in', '<', end_utc),
+                ]).employee_id.ids)
+
+            _logger.info("checked_in_employees %s", checked_in_ids)
+            if not_finished_ids:
+                _logger.info("night shift not finished yet for %s on %s, skipped", not_finished_ids, day.date())
+
+            absent_employees = candidate_employees.filtered(
+                lambda e: e.id not in checked_in_ids and e.id not in not_finished_ids)
 
             for emp in absent_employees:
                 if not emp.contract_id.work_with_attendance:
@@ -685,21 +692,25 @@ class HrAttendance(models.Model):
                     continue
 
                 # end cathy
+                time_off = self.env['hr.leave'].search_fetch([
+                    ('employee_id', '=', emp.id),
+                    ('state', '=', 'validate'),
+                    ('request_date_from', '<=', day.date()),
+                    ('request_date_to', '>=', day.date()),
+                    '|',
+                    ('attendance_required', '=', False),
+                    '&',
+                    ('request_unit_half', '=', False),
+                    ('request_unit_hours', '=', False),
+                ], field_names=['id'])
+                if time_off:
+                    _logger.info(f"time_off {time_off.id} for employee {emp.name} no absence deduction")
+                    continue
 
                 if schedule_id.flexible_hours:
                     # check if there are time off for this employee
 
-                    time_off = self.env['hr.leave'].search_fetch([
-                        ('employee_id', '=', emp.id),
-                        ('state', '=', 'validate'),
-                        ('request_date_from', '<=', day.date()),
-                        ('request_date_to', '>=', day.date()),
-                        ('request_unit_half','=',False),
-                        ('request_unit_hours','=',False),
-                    ],field_names=['id'])
-                    if time_off:
-                        print("time_off", time_off.mapped("name"))
-                        continue
+
 
                     start_hour = 23.9
                     end_hour = 23.91
@@ -729,15 +740,10 @@ class HrAttendance(models.Model):
                 else:
                     local_day_start = local_tz.localize(day) + relativedelta(
                         hours=end_hour)
-                # print("local_day_start", local_day_start)
-                # naive_dt = datetime.strptime(, '%Y-%m-%dT%H:%M:%S')
-                # native_dt=day
-                # print("native_dt", native_dt)
-                # localized_dt = local_tz.localize(native_dt)
-                # print("localized_dt", localized_dt)
+
                 attendance_utc_dt = datetime.strptime(local_day_start.astimezone(utc).strftime('%Y-%m-%d %H:%M:%S'),
                                                       '%Y-%m-%d %H:%M:%S')
-                print("attendance_utc_dt", attendance_utc_dt)
+
                 _logger.info("attaendance_technical to be created %s", attendance_utc_dt)
                 technical_attendances_vals.append({
                     'check_in': attendance_utc_dt.strftime('%Y-%m-%d %H:%M:%S'),
@@ -748,7 +754,7 @@ class HrAttendance(models.Model):
                 })
 
             technical_attendances = self.env['hr.attendance'].create(technical_attendances_vals)
-            print("technical_attendances", technical_attendances.mapped("check_in"))
+
             self.detect_is_timeoff(technical_attendances)
             # self._is_time_off_approved(technical_attendances)
             self.detect_absence_state(technical_attendances)
@@ -769,21 +775,15 @@ class HrAttendance(models.Model):
         for r in self:
             if r.in_mode == 'manual' and r.check_in:
                 r.first_attendance = False
-                check_in_date = r.check_in.date()
-                day_local_start = local_tz.localize(
-                    fields.datetime.combine(r.check_in.date(), fields.datetime.min.time())
-                )
-                day_local_end = local_tz.localize(
-                    fields.datetime.combine(r.check_in.date(), fields.datetime.max.time())
-                )
-                # Convert to UTC naive datetimes (Odoo stores in UTC)
-                day_utc_start = day_local_start.astimezone(utc).replace(tzinfo=None)
-                day_utc_end = day_local_end.astimezone(utc).replace(tzinfo=None)
+                # search within the shift window (local day, or overnight window for night shifts)
+                calendar = r.employee_id.contract_id.resource_calendar_id
+                shift_day = self._get_shift_day(calendar, r.check_in)
+                shift_utc_start, shift_utc_end = self._get_shift_window_utc(calendar, shift_day)
 
                 same_check_in = self.env['hr.attendance'].search(
                     [("employee_id", "=", r.employee_id.id),
-                     ('check_in', '>=', fields.datetime.combine(check_in_date, fields.datetime.min.time())),
-                     ('check_in', '<=', fields.datetime.combine(check_in_date, fields.datetime.max.time())),
+                     ('check_in', '>=', shift_utc_start),
+                     ('check_in', '<', shift_utc_end),
                      ("id", '!=', r.id)], order="check_in asc", limit=1)
 
                 if len(same_check_in):

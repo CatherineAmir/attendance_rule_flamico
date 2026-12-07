@@ -12,7 +12,7 @@
     'maintainer': 'SITA-EGYPT',
     'website': 'https://sita-eg.com',
     'depends': ['base', 'mail', 'hr_attendance', 'hr_payroll_attendance', 'hr_work_entry_contract',
-                'hr_flamico', 'hr_payroll'],
+                'hr_flamico', 'hr_payroll','hr_holidays'],
     'data': [
         'security/ir.model.access.csv',
 
